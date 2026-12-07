@@ -24267,7 +24267,8 @@
         "replyingToYouName": "Replying to <name>your message</name>"
       },
       "harnessSwitch": {
-        "pendingNextTurn": "Switches to {{agent}} for your next message"
+        "pendingNextTurn": "Switches to {{agent}} for your next message",
+        "hostUpdate": "Update Orca on {{host}} to switch agents"
       },
       "sharedHeld": {
         "waiting": "Waiting for {{owner}}’s computer",
