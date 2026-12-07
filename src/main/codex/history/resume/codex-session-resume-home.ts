@@ -31,6 +31,9 @@ function toCodexTrustedPathComparisonCopy(filePath: string): string | null {
   return filePath.match(/^\\\\\?\\([A-Za-z]:[\\/][\s\S]*)$/)?.[1] ?? null
 }
 
+export const CODEX_ARCHIVED_DATED_ROLLOUT_NAME =
+  /^rollout-(\d{4})-(\d{2})-(\d{2})T[^/\\:]+\.jsonl(?:\.zst)?$/
+
 /** Returns the `YYYY/MM/DD/rollout-*.jsonl` tail, or null outside the dated layout. */
 export function codexDatedRolloutRelativePath(
   sessionsRoot: string,
@@ -44,6 +47,18 @@ export function codexDatedRolloutRelativePath(
   // Windows-syntax suffixes come back with `/` separators; POSIX keeps `\` as a name byte.
   const relativePath = relativePathInsideRoot(comparisonSessionsRoot, comparisonFilePath)
   return relativePath && ROLLOUT_RELATIVE_PATH.test(relativePath) ? relativePath : null
+}
+
+/** Returns `YYYY/MM/DD/rollout-*.jsonl` for a direct rollout child of `archived_sessions/`. */
+export function codexArchivedRolloutDatedStem(
+  archivedRoot: string,
+  filePath: string
+): string | null {
+  const rootCopy = toCodexTrustedPathComparisonCopy(archivedRoot)
+  const pathCopy = toCodexTrustedPathComparisonCopy(filePath)
+  const rel = rootCopy && pathCopy ? relativePathInsideRoot(rootCopy, pathCopy) : null
+  const match = rel ? CODEX_ARCHIVED_DATED_ROLLOUT_NAME.exec(rel) : null
+  return match && rel ? `${match[1]}/${match[2]}/${match[3]}/${rel.replace(/\.zst$/, '')}` : null
 }
 
 function isCodexRolloutInsideSessionsRoot(sessionsRoot: string, filePath: string): boolean {

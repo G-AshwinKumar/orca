@@ -1,5 +1,8 @@
 import { basename, join } from 'node:path'
-import { codexDatedRolloutRelativePath } from '../resume/codex-session-resume-home'
+import {
+  codexArchivedRolloutDatedStem,
+  codexDatedRolloutRelativePath
+} from '../resume/codex-session-resume-home'
 
 export type RolloutName = { path: string; root: string; home: string; isLegacyCopy?: boolean }
 
@@ -11,12 +14,27 @@ export function codexRolloutThreadId(nameOrPath: string): string | null {
   return basename(nameOrPath).match(ROLLOUT_THREAD_ID)?.[1]?.toLowerCase() ?? null
 }
 
-/** The `YYYY/MM/DD/rollout-*.jsonl` stem in one of these homes; `.zst` maps to its `.jsonl`. */
+/** The `YYYY/MM/DD/rollout-*.jsonl` stem in one of these homes' `sessions/`; `.zst` maps to its `.jsonl`. */
 export function rolloutStem(homes: readonly string[], filePath: string): string | null {
   for (const home of homes) {
     const relativePath = codexDatedRolloutRelativePath(join(home, 'sessions'), filePath)
     if (relativePath) {
       return relativePath.replace(/\.zst$/, '')
+    }
+  }
+  return null
+}
+
+/** Resolves a `YYYY/MM/DD/rollout-*.jsonl` stem from either `sessions/` or `archived_sessions/`. */
+export function resolveRolloutStem(homes: readonly string[], filePath: string): string | null {
+  const dated = rolloutStem(homes, filePath)
+  if (dated) {
+    return dated
+  }
+  for (const home of homes) {
+    const archived = codexArchivedRolloutDatedStem(join(home, 'archived_sessions'), filePath)
+    if (archived) {
+      return archived
     }
   }
   return null
