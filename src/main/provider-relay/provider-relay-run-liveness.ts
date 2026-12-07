@@ -31,13 +31,6 @@ import {
 import { providerRelayRoute } from './provider-relay-route'
 import { watchProviderRelayClient } from './provider-relay-instance-signals'
 import { agentProvenGone, provenGone } from './provider-relay-exit-probes'
-import {
-  chatListsNoOtherWriter,
-  endedAgentGroupProvenGone,
-  type ProviderRelayProvenEnd
-} from './provider-relay-ended-agent-proof'
-import { providerRelayAgentEndsWithGroup } from './provider-relay-agent-capabilities'
-import { providerRelayRunAskUnfenced } from './provider-relay-run-verdicts'
 import { currentPlacement } from './provider-relay-placed-records'
 import { noteKeptProviderRelayUnderNewerOrca } from './provider-relay-kept-rebind'
 import {
@@ -45,7 +38,6 @@ import {
   newerDaemonRelayClientInstance
 } from '../daemon/providers/routing/daemon-newer-protocol-relay-clients'
 import { providerRelayRequirementsMet } from '../daemon/protocol/daemon-provider-relay-protocol'
-import { PROTOCOL_VERSION } from '../daemon/protocol/daemon-protocol-version'
 
 /** `kept`: its daemon start holds it. `gone`: proven ended. `unknown`: its daemon can't say yet. */
 export type ProviderRelayRunLiveness = 'kept' | 'gone' | 'unknown'
@@ -60,23 +52,10 @@ export type ProviderRelayRunRecord = {
   ownerObservation?: { ownerProcess: AgentSessionProcessIdentity | null }
 }
 
-/**
- * `restart`: the ask starts the chat's next agent, or predicts whether one may start. Only such an
- * ask takes an ended agent's proven-gone process group for the run's end; every other caller (a
- * deletion, a cleanup, a rewind) waits for the daemon's word that the whole tree closed.
- */
+/** What the asker needs before it takes the run for ended. */
 export type ProviderRelayRunPurpose = {
-  restart?: boolean
   /** The process identities alone cannot prove a pooled chat's workload ended. */
   requireDaemonListing?: boolean
-  /** The start runs in this app, outside the daemon: no proof admits it. */
-  appBound?: boolean
-  /**
-   * Told when the ask answers `gone` beside a run a start was admitted on proof for (now, or
-   * earlier by the record's `restartByProof`). The caller's start then spawns only under that
-   * daemon start, asked once more at dispatch (`provenRestartAdmitted`).
-   */
-  endedByProof?: (run: ProviderRelayProvenEnd) => void
 }
 
 const DEFAULT_WAIT_MS = 3_000
@@ -159,48 +138,6 @@ async function decide(
       const usable =
         providerRelayRequirementsMet(info, !isNewerDaemonRelayClient(client)) &&
         (typeof info.agent !== 'string' || providerRelayAgentReattachable(info.agent))
-      // Its daemon start saw the agent exit but can't prove the agent's descendants closed, and no
-      // later close can: for a restart, the run is over once the agent's own process group is
-      // proven gone.
-      if (
-        purpose.restart === true &&
-        purpose.appBound !== true &&
-        info.exit !== null &&
-        info.treeCloseUnproven === true &&
-        !info.attached &&
-        usable &&
-        !isNewerDaemonRelayClient(client) &&
-        info.pid === placement.agent.pid &&
-        providerRelayAgentEndsWithGroup(info.agent) &&
-        !keptProviderRelayAttachable(info, reportsOutputEnded)
-      ) {
-        // A close, a deletion or a new run fenced the ask off while this read: its answer is about
-        // a run that is no longer the chat's, so it admits no start and changes nothing.
-        const fenced = (): boolean =>
-          ask !== null && !providerRelayRunAskUnfenced(record.sessionId, ask)
-        const from = asker(record.sessionId, ask)
-        const proven = await endedAgentGroupProvenGone(from, client, placement, waitMs)
-        if (fenced()) {
-          return 'unknown'
-        }
-        const alone =
-          proven && (await chatListsNoOtherWriter(client, record.sessionId, placement, waitMs))
-        if (fenced()) {
-          return 'unknown'
-        }
-        if (alone) {
-          if (fresh && ask !== null && providerRelayRunAskCurrent(record.sessionId, ask)) {
-            // A start's ask retries the close once, so its daemon can still drop the relay;
-            // nothing waits on it.
-            void providerRelayChannel(client)
-              .close(placement.relayId)
-              .catch(() => {})
-          }
-          purpose.endedByProof?.(placement)
-          forget()
-          return 'gone'
-        }
-      }
       if (ask !== null && providerRelayRunAskCurrent(record.sessionId, ask)) {
         noteKeptProviderRelayUnderNewerOrca(record.sessionId, !usable)
       }
@@ -209,7 +146,7 @@ async function decide(
         hasAttachedProviderRelayId(info.chatKey, info.relayId)
       const heldByOther =
         providerRelayAttachedByOther(info, locallyBound) &&
-        keptProviderRelayAttachable(info, reportsOutputEnded)
+        keptProviderRelayAttachable(info, reportsOutputEnded, placement.daemon.instance)
       if (ask !== null) {
         if (usable && !heldByOther) {
           await placeKeptProviderRelay(
@@ -229,29 +166,22 @@ async function decide(
       }
       return 'kept'
     }
-    // Its daemon start says the run is over. Where a start was admitted beside it on proof, that
-    // start's agent may be registered there with no run committed: no other starts while it may write.
-    if (purpose.restart === true && placement.restartByProof === true) {
-      const alone = await chatListsNoOtherWriter(client, record.sessionId, placement, waitMs)
-      if (ask !== null && !providerRelayRunAskUnfenced(record.sessionId, ask)) {
-        return 'unknown'
-      }
-      if (!alone) {
-        // Nothing here is this app's to attach. An unanswered listing can be retried.
-        forget()
-        return alone === null ? 'unknown' : 'kept'
-      }
-      if (client.protocolVersion === PROTOCOL_VERSION) {
-        purpose.endedByProof?.(placement)
-      }
-    }
     forget()
     return 'gone'
   }
   // A daemon can lose its endpoint and keep its agents, and a supervised agent may outlive its daemon.
   if (
     !purpose.requireDaemonListing &&
-    (await processesProvenGone(asker(record.sessionId, ask), placement, waitMs))
+    (await processesProvenGone(
+      ask === null
+        ? null
+        : {
+            chatKey: record.sessionId,
+            current: () => providerRelayRunAskAwaitsProof(record.sessionId, ask)
+          },
+      placement,
+      waitMs
+    ))
   ) {
     settleProviderRelay(placement.daemon.instance, placement.relayId)
     forget()
@@ -265,13 +195,6 @@ async function decide(
     )
   }
   return 'unknown'
-}
-
-/** Who waits on an agent's exit proof: the ask while it is still undecided; null observes only. */
-function asker(chatKey: string, ask: number | null): Parameters<typeof agentProvenGone>[0] {
-  return ask === null
-    ? null
-    : { chatKey, current: () => providerRelayRunAskAwaitsProof(chatKey, ask) }
 }
 
 /** The connected client whose hello names this daemon start, if any answers in time. */

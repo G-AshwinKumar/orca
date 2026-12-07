@@ -1,16 +1,15 @@
 import {
   KeptProviderRelayEndedError,
-  KeptProviderRelayUnreachableError,
   setProviderRelayRunPlacement,
   takeProviderRelayRunPlacement,
   type KeptProviderRelay
 } from '../../../provider-relay/app-provider-relays'
+import { PooledRelayServers } from '../../../provider-relay/provider-relay-pooled-servers'
 import { CodexSharedServer } from './codex-shared-server'
 import type { CodexSharedServerLease } from './codex-shared-server-lease'
 import type { CodexSharedServerProcessSweep } from './codex-shared-server-chat-workload'
 import type { ProviderRelayDeleteRun } from '../../../provider-relay/provider-relay-delete-proof'
 import {
-  codexPooledRunGate,
   codexPooledRunGateForDelete,
   codexSharedRelayServerKey,
   type CodexPooledRun,
@@ -26,75 +25,38 @@ type PoolHost = {
 
 /** A pool's relayed servers by relay: where each runs, and the kept one a chat's run is on. */
 export class CodexKeptServers {
-  private readonly byRelay = new Map<string, CodexSharedServer>()
-  private readonly relayIds = new WeakMap<CodexSharedServer, string>()
+  private readonly servers: PooledRelayServers<CodexSharedServer, CodexSharedServer['spec']>
   private readonly placements = new WeakMap<CodexSharedServer, CodexPooledServerPlacement>()
-  /** Hand-backs under way; an open of one of their chats waits, then reattaches. */
-  private readonly handing = new Map<string, Promise<boolean>>()
 
-  constructor(private readonly host: PoolHost) {}
-
-  private bindRelay(relayId: string, server: CodexSharedServer): void {
-    this.byRelay.set(relayId, server)
-    this.relayIds.set(server, relayId)
+  constructor(private readonly host: PoolHost) {
+    this.servers = new PooledRelayServers({
+      reattach: (spec, relay, run) => this.reattachServer(spec, relay, run),
+      endedHere: (sessionId, run) =>
+        this.endedWorkload(sessionId, run.relayId, run.daemon.instance) === run.workload
+    })
   }
 
-  /** A reattached server is found by its relay from the start. */
   noteAttached(server: CodexSharedServer): void {
-    const relayId = server.relayed?.attach?.info.relayId
-    if (relayId) {
-      this.bindRelay(relayId, server)
-    }
+    this.servers.noteAttached(server.relayed?.attach?.info.relayId, server)
   }
 
   forget(server: CodexSharedServer): void {
-    const relayId = this.relayIds.get(server)
-    if (relayId !== undefined && this.byRelay.get(relayId) === server) {
-      this.byRelay.delete(relayId)
-    }
-    this.relayIds.delete(server)
+    this.servers.forget(server)
   }
 
   endedWorkload(sessionId: string, relayId: string, instance: string): string | undefined {
-    const server = this.byRelay.get(relayId)
+    const server = this.servers.find(relayId)
     return server && !server.exited && this.placements.get(server)?.daemon.instance === instance
       ? server.keep.endedChats.get(sessionId)
       : undefined
   }
 
-  /** The kept server this chat's run is on, attached once for all its chats; null for a new run. */
-  async serverFor(
+  serverFor(
     sessionId: string,
     run: CodexPooledRun,
     spec: CodexSharedServer['spec']
   ): Promise<CodexSharedServer | null> {
-    await this.handing.get(run.relayId)
-    let server = this.byRelay.get(run.relayId)
-    if (this.endedWorkload(sessionId, run.relayId, run.daemon.instance) === run.workload) {
-      // Its part here was proven over: its next run is a new one.
-      return null
-    }
-    if (!server || server.exited) {
-      const relay = await codexPooledRunGate(sessionId)
-      if (!relay) {
-        // Its daemon ended it: the chat opens fresh and catches up from Codex's history.
-        return null
-      }
-      server = this.byRelay.get(run.relayId) ?? this.reattachServer(spec, relay, run)
-    }
-    try {
-      await server.ready
-    } catch (error) {
-      if (error instanceof KeptProviderRelayEndedError) {
-        const current = await codexPooledRunGate(sessionId)
-        if (!current) {
-          return null
-        }
-      }
-      // Still kept by its daemon start, maybe: never a second writer beside it.
-      throw new KeptProviderRelayUnreachableError(sessionId)
-    }
-    return server
+    return this.servers.serverFor(sessionId, run, spec)
   }
 
   /** Finds or reattaches the kept server for deleting an unopened chat; never spawns a new server.
@@ -104,8 +66,8 @@ export class CodexKeptServers {
     run: CodexPooledRun,
     captured: ProviderRelayDeleteRun
   ): Promise<{ kind: 'server'; server: CodexSharedServer } | { kind: 'ended' | 'unreachable' }> {
-    await this.handing.get(run.relayId)
-    let server = this.byRelay.get(run.relayId)
+    await this.servers.awaitHandBack(run.relayId)
+    let server = this.servers.find(run.relayId)
     if (this.endedWorkload(sessionId, run.relayId, run.daemon.instance) === run.workload) {
       return { kind: 'ended' }
     }
@@ -127,7 +89,7 @@ export class CodexKeptServers {
       }
       const key = codexSharedRelayServerKey(relay.info.chatKey) ?? run.relayId
       server =
-        this.byRelay.get(run.relayId) ??
+        this.servers.find(run.relayId) ??
         this.reattachServer(
           { key, launch: { command: '', args: [], cwd: '' }, chatEnv: {} },
           relay,
@@ -170,23 +132,14 @@ export class CodexKeptServers {
         { chatKey: relay.info.chatKey, attach: relay }
       )
     )
-    // Filed under its own launch's key: a fresh run of another launch (an updated Codex) never
-    // finds it, while one of the same launch does, whatever this opener's key came out as.
     this.placements.set(server, { relayId: run.relayId, daemon: run.daemon })
     return server
   }
 
-  /** No chat here is open on this kept server: it goes back to its daemon with the open work Codex
-   *  reported. False when it couldn't. */
   handBack(server: CodexSharedServer, open: Record<string, string[][]> | null): Promise<boolean> {
-    const relayId = this.placements.get(server)?.relayId
-    this.forget(server)
-    const handing = server.keep.handToDaemon(open)
-    if (relayId) {
-      this.handing.set(relayId, handing)
-      void handing.finally(() => this.handing.delete(relayId))
-    }
-    return handing
+    return this.servers.handBack(this.placements.get(server)?.relayId, server, () =>
+      server.keep.handToDaemon(open)
+    )
   }
 
   /** A relayed server's chat runs there too, under its own tag; any other run ends with this app. */
@@ -197,7 +150,7 @@ export class CodexKeptServers {
       placement = taken.kind === 'relayed' ? taken : undefined
       if (placement) {
         this.placements.set(server, placement)
-        this.bindRelay(placement.relayId, server)
+        this.servers.noteAttached(placement.relayId, server)
       }
     }
     if (placement && server.relay && lease.keepable) {

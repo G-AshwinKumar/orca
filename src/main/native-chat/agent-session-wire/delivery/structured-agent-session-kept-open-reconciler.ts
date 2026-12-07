@@ -249,7 +249,7 @@ export class StructuredAgentSessionKeptOpens {
           this.waitingOn.delete(id)
           return
         }
-        const verdict = await providerRelayRunLiveness(record, { fresh: true, restart: true })
+        const verdict = await providerRelayRunLiveness(record, { fresh: true })
         if (verdict === 'gone') {
           await this.settleSerialized(id)
         } else if (verdict === 'kept') {
