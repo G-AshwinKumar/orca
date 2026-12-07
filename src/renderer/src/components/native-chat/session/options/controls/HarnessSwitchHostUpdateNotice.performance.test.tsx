@@ -108,7 +108,8 @@ it('registers zero extra appStore subscriptions for unsupported remote chats whi
     const unsupportedCount = subscribeSpy.mock.calls.length
     unsupported.unmount()
 
-    expect(unsupportedCount).toBe(unreleasedCount)
+    expect(unreleasedCount).toBe(1)
+    expect(unsupportedCount).toBe(1)
   } finally {
     subscribeSpy.mockRestore()
   }
