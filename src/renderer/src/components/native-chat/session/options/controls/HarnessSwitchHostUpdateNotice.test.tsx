@@ -26,7 +26,14 @@ const LIVE: SessionOptionDescriptor[] = [
     transport: 'agent-session',
     settable: true,
     valueSource: 'reported',
-    kind: { type: 'select', currentValue: 'Opus', choices: [{ value: 'Opus', label: 'Opus' }] }
+    kind: {
+      type: 'select',
+      currentValue: 'Opus',
+      choices: [
+        { value: 'Opus', label: 'Opus' },
+        { value: 'Sonnet', label: 'Sonnet' }
+      ]
+    }
   }
 ]
 
@@ -89,6 +96,52 @@ it('closes the popover and opens the remote server update dialog without stealin
   expect(screen.queryByRole('status')).toBeNull()
   expect(focusComposer).not.toHaveBeenCalled()
   expect(document.activeElement).not.toBe(trigger)
+})
+
+it('does not leave a stale pick focus-return after picking an option and clicking Update', async () => {
+  const focusComposer = vi.fn()
+  render(
+    <NativeChatPaneLifetime isVisible shown conversationKey="chat">
+      <TooltipProvider>
+        <NativeChatSessionOptionPickers
+          surface={makeSurface({ host: 'Mac Mini' })}
+          snapshot={LIVE}
+          isWorking={false}
+          focusComposer={focusComposer}
+        />
+      </TooltipProvider>
+    </NativeChatPaneLifetime>
+  )
+
+  const trigger = screen.getByRole('button', { name: 'Model Opus' })
+  await act(async () => {
+    fireEvent.click(trigger)
+  })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('option', { name: 'Sonnet' }))
+  })
+
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+      await vi.runAllTimersAsync()
+    })
+    expect(focusComposer).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(trigger)
+    })
+    const status = screen.getByRole('status')
+    await act(async () => {
+      fireEvent.keyDown(status, { key: 'Escape' })
+      await vi.runAllTimersAsync()
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+
+  expect(focusComposer).not.toHaveBeenCalled()
 })
 
 it('does not render the host update footer in the multi-agent switcher branch', () => {
