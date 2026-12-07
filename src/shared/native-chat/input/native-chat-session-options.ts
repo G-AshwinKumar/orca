@@ -146,7 +146,7 @@ export type SessionOptionsSurface = {
   /** Absent for Orca's own CLI copy and a Command override, and while no listed model needs an update. */
   cliUpdate?: SessionOptionsCliUpdate
   /** Paired remote server too old to switch agents in chat; absent elsewhere. */
-  hostUpdate?: { host: string }
+  hostUpdate?: { environmentId: string }
   /** Live local admission for a structured action, before consuming its composer trigger. */
   admits?: (id: string, value: SessionOptionValue) => boolean
   getSnapshot(): SessionOptionDescriptor[]
