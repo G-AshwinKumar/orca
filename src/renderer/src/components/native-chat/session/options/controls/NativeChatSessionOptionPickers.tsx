@@ -345,9 +345,9 @@ function SessionOptionPopover(props: {
               onSet={set}
               onAction={act}
             />
-            {hostUpdate ? (
+            {open && hostUpdate ? (
               <HarnessSwitchHostUpdateNotice
-                host={hostUpdate.host}
+                environmentId={hostUpdate.environmentId}
                 onUpdate={() => {
                   openingUpdateDialogRef.current = true
                   setOpen(false)
