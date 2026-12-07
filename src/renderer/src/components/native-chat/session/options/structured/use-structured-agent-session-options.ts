@@ -20,12 +20,18 @@ import {
 import { structuredAgentSessionShownSnapshot } from '../../../../../../../shared/agent-session/options/view/structured-agent-session-option-view'
 import { useHostModelCatalogUpgrade } from '../catalog/use-host-model-catalog-upgrade'
 import { useNativeChatCliUpdate } from '../../../host-access/native-chat-cli-update'
+import { useStructuredAgentSessionHostPlace } from '../../../pane/ownership/use-structured-agent-session-host-label'
 import { useStructuredAgentSessionOptionState } from './use-structured-agent-session-option-state'
 import { agentSessionWriteFailureText } from '../../../messages/notices/agent-session-write-notice-text'
 import {
   flushStructuredSessionSelectionOptions,
   holdStructuredAgentSessionLaunchOption
 } from '@/lib/agent-session/launch/structured-agent-session-launch-options'
+import { useStructuredAgentSessionHostCapabilityState } from '@/runtime/native-chat/host-capabilities/structured-agent-session-host-capability'
+import { useAppStore } from '@/store/index'
+import { AGENT_SESSION_SWITCH_PROVIDER_CAPABILITY } from '../../../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
+import { isAgentSessionProviderSwitchReleased } from '../../../../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release'
+import { isListedRemoteServer } from '../../../../../../../shared/remote-runtime/host-catalog/runtime-environments'
 
 export function useStructuredAgentSessionOptions(args: StructuredAgentSessionOptionsArgs) {
   const { agent, fence, launch, providerVisible, sessionId, transportEnabled, turnId } = args
@@ -178,6 +184,26 @@ export function useStructuredAgentSessionOptions(args: StructuredAgentSessionOpt
   const cliUpdatePhase = cliUpdateRunPhase === 'queued' ? 'running' : cliUpdateRunPhase
   const startCliUpdate = cliUpdate?.start
   const openCliUpdateFailure = cliUpdate?.openFailure
+  const switchCapState = useStructuredAgentSessionHostCapabilityState(
+    target.kind === 'local' ? null : target,
+    AGENT_SESSION_SWITCH_PROVIDER_CAPABILITY,
+    true
+  )
+  const listedRemoteServer = useAppStore((state) => {
+    if (target.kind !== 'environment') {
+      return false
+    }
+    const env = state.runtimeEnvironments.find((item) => item.id === target.environmentId)
+    return Boolean(env && isListedRemoteServer(env))
+  })
+  const hostPlace = useStructuredAgentSessionHostPlace(target)
+  const hostUpdateHost =
+    isAgentSessionProviderSwitchReleased() &&
+    target.kind === 'environment' &&
+    switchCapState === 'unsupported' &&
+    listedRemoteServer
+      ? hostPlace
+      : undefined
   const optionSurface = useMemo<SessionOptionsSurface>(
     () => ({
       getSnapshot: () => optionSnapshot,
@@ -194,6 +220,7 @@ export function useStructuredAgentSessionOptions(args: StructuredAgentSessionOpt
             }
           }
         : {}),
+      ...(hostUpdateHost !== undefined ? { hostUpdate: { host: hostUpdateHost } } : {}),
       admits: writer.admits,
       setOption,
       invokeAction: async () => ({ snapshot: optionSnapshot }),
@@ -209,7 +236,8 @@ export function useStructuredAgentSessionOptions(args: StructuredAgentSessionOpt
       cliUpdateRunnable,
       cliUpdatePhase,
       startCliUpdate,
-      openCliUpdateFailure
+      openCliUpdateFailure,
+      hostUpdateHost
     ]
   )
 
