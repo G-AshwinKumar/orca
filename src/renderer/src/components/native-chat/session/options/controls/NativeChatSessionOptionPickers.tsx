@@ -114,15 +114,19 @@ function SessionOptionPopover(props: {
       setRequestedOptionId(props.request.id === model.id ? null : props.request.id)
     }
   }
+  const openingUpdateDialogRef = useRef(false)
   const wasOpen = useRef(false)
   useEffect(() => {
     if (open && !wasOpen.current) {
+      openingUpdateDialogRef.current = false
       demandModelCatalog?.()
     }
     wasOpen.current = open
   }, [open, demandModelCatalog])
-  const focusReturn = useNativeChatPickerFocusReturn(props.focusComposer)
-  const openingUpdateDialogRef = useRef(false)
+  const { focusComposer } = props
+  const focusReturn = useNativeChatPickerFocusReturn(
+    focusComposer && (() => !openingUpdateDialogRef.current && focusComposer())
+  )
   const modelTitle = t('components.native-chat.composer.model', 'Model')
   const liveModelLabel = nativeChatModelPillLabel(model, say)
   const effort = options.find((option) => option.id === 'effort')
@@ -270,11 +274,10 @@ function SessionOptionPopover(props: {
         }}
         onInteractOutside={focusReturn.onInteractOutside}
         onCloseAutoFocus={(event) => {
+          focusReturn.onCloseAutoFocus(event)
           if (openingUpdateDialogRef.current) {
             openingUpdateDialogRef.current = false
             event.preventDefault()
-          } else {
-            focusReturn.onCloseAutoFocus(event)
           }
         }}
         // Close through a level tooltip’s first Escape; let Radix handle search Escape after IME.
