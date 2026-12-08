@@ -142,4 +142,64 @@ describe('Linked accounts', () => {
     // GitHub and Linear still offer a link; Slack no longer does.
     expect(await menuItems()).toEqual(['GitHubAnother account', 'Linear'])
   })
+
+  it('hides Discord when cloud reports discord_off or allowed=false, and shows it when allowed=true', async () => {
+    let discordState: { ok: true; value: unknown } | { ok: false; error: string } = {
+      ok: false,
+      error: 'discord_off'
+    }
+    mocks.call.mockImplementation(async (_target: unknown, method: string) => {
+      if (method === 'bots.links.list') {
+        return { ok: true, value: { links: LINKS } }
+      }
+      if (method === 'bots.discord.state') {
+        return discordState
+      }
+      return { ok: false, error: 'failed' }
+    })
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <LinkedAccountsSettings hostId={SERVER} hostName="Lab server" />
+      </TooltipProvider>
+    )
+    await screen.findByText('Slack · Northwind')
+    expect(screen.queryByText('Discord')).toBeNull()
+
+    discordState = {
+      ok: true,
+      value: {
+        allowed: false,
+        canInstall: false,
+        accounts: [],
+        defaultBotId: null,
+        guilds: []
+      }
+    }
+    const { refreshBotDiscord } = await import('@/lib/bot-discord-state')
+    await act(async () => {
+      await refreshBotDiscord(SERVER)
+    })
+    rerender(
+      <TooltipProvider>
+        <LinkedAccountsSettings hostId={SERVER} hostName="Lab server" />
+      </TooltipProvider>
+    )
+    expect(screen.queryByText('Discord')).toBeNull()
+
+    discordState = {
+      ok: true,
+      value: {
+        allowed: true,
+        canInstall: true,
+        accounts: [],
+        defaultBotId: null,
+        guilds: []
+      }
+    }
+    await act(async () => {
+      await refreshBotDiscord(SERVER)
+    })
+    expect(await screen.findByText('Discord')).toBeTruthy()
+  })
 })
