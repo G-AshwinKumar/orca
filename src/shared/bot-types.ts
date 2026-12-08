@@ -3,6 +3,7 @@ import {
   BotSchema,
   type Bot,
   type BotAgent,
+  type BotDiscordLink,
   type BotLinearLink,
   type BotMember,
   type BotSlackLink
@@ -22,6 +23,7 @@ export {
   BotSlackAppSchema,
   BotLinearSchema,
   BotGitHubSchema,
+  BotDiscordServerSchema,
   BOT_MAX_CONNECTOR_WORKSPACES,
   BOT_MAX_SKILL_PROJECTS,
   BotItemsStaleSchema,
@@ -34,9 +36,11 @@ export {
   type BotSlackApp,
   type BotLinear,
   type BotGitHub,
+  type BotDiscordServer,
   type Bot,
   type BotSlackLink,
-  type BotLinearLink
+  type BotLinearLink,
+  type BotDiscordLink
 } from './bots/bot-record-schemas'
 
 export function isBotAgent(agent: string): agent is BotAgent {
@@ -75,11 +79,24 @@ export function botLinearWorkspaces(
   return bot.linearWorkspaces ?? (bot.linear ? [bot.linear] : [])
 }
 
-/** Whether the cloud can bring the bot work: a Slack app, a Linear workspace or a GitHub link. */
+/** Every Discord server the bot answers in, in saved order. */
+export function botDiscordServers(bot: Pick<Bot, 'discordServers'>): BotDiscordLink[] {
+  return bot.discordServers ?? []
+}
+
+/** Whether the cloud can bring the bot work: Slack, Linear, GitHub, or Discord. */
 export function botHasConnector(
-  bot: Pick<Bot, 'slack' | 'slackApps' | 'linear' | 'linearWorkspaces' | 'github'>
+  bot: Pick<
+    Bot,
+    'slack' | 'slackApps' | 'linear' | 'linearWorkspaces' | 'github' | 'discordServers'
+  >
 ): boolean {
-  return botSlackApps(bot).length > 0 || botLinearWorkspaces(bot).length > 0 || bot.github !== null
+  return (
+    botSlackApps(bot).length > 0 ||
+    botLinearWorkspaces(bot).length > 0 ||
+    bot.github !== null ||
+    botDiscordServers(bot).length > 0
+  )
 }
 
 /**
@@ -143,6 +160,11 @@ export function withoutBotMember(members: readonly BotMember[], key: BotMemberKe
 /** The Linear people allowed to ask the bot in one Linear workspace. */
 export function linearMembersOf(members: readonly BotMember[], workspaceId: string): BotMember[] {
   return botMembersFrom(members, 'linear').filter((member) => member.workspaceId === workspaceId)
+}
+
+/** The Discord people and roles allowed to ask the bot in one Discord server. */
+export function discordMembersOf(members: readonly BotMember[], guildId: string): BotMember[] {
+  return botMembersFrom(members, 'discord').filter((member) => member.workspaceId === guildId)
 }
 
 /**
